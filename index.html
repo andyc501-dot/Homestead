@@ -170,7 +170,81 @@ function weekView(){
   if(waiting.length)h+=`<h2>Can wait for another week</h2><div class="card">${waiting.map(j=>`<div>${esc(j.name)}</div>`).join('')}</div>`;
   return h;
 }
-function upgrade(){S.days=S.days||[2,0,0,1,0,1,2];S.dayOver=S.dayOver||{}}
+const SPELL_DAYS=28;
+const SPELLS={
+  hue:{name:'Chameleon Charm',desc:'Change your dragon\'s colour.',opts:[[0,'Natural'],[60,'Sunfire'],[120,'Moss'],[180,'Frost'],[240,'Twilight'],[300,'Rose']]},
+  size:{name:'Growth Hex',desc:'Change your dragon\'s size.',opts:[[76,'Usual'],[36,'Teacup'],[120,'Enormous']]},
+  weather:{name:'Weathercraft',desc:'Choose the weather over the homestead.',opts:[['','Clear'],['❄️','Snow'],['🌧️','Rain'],['⭐','Starfall'],['🌸','Blossom'],['🍂','Autumn']]},
+  hat:{name:'Wardrobe Summoning',desc:'Dress your dragon.',opts:[['','Nothing'],['🎩','Top hat'],['👑','Crown'],['🎀','Bow'],['👓','Spectacles'],['🧣','Scarf']]},
+  pet:{name:'Friend Call',desc:'Summon a companion.',opts:[['','Nobody'],['🦉','Owl'],['🐈‍⬛','Black cat'],['🐸','Toad'],['🦄','Unicorn'],['🧙','Old wizard']]},
+  sky:{name:'Realm Shift',desc:'Repaint your whole world.',opts:[['','Forest'],['night','Midnight'],['ember','Dragon fire'],['sea','Deep sea'],['plum','Enchanted dusk']]},
+  title:{name:'True Naming',desc:'Grant your dragon a grand title.',opts:[['','No title'],['the Magnificent','Magnificent'],['Keeper of Lost Socks','Socks'],['Terror of Crumbs','Crumbs'],['the Mildly Damp','Damp'],['Lord of the Laundry','Laundry']]},
+  speak:{name:'Dragon Tongue',desc:'Hear what your dragon is thinking.'},
+  fortune:{name:'Seer\'s Eye',desc:'Can\'t decide? Let fate pick one job.'},
+  freeze:{name:'Time Stillness',desc:'Quieten the most urgent job until tomorrow.'}
+};
+const SKIES={night:['#141a33','#232c52'],ember:['#2e1a16','#4a2a22'],sea:['#0f2a33','#1b424f'],plum:['#281b33','#412d52']};
+const SAYINGS=['I sat in the clean laundry. You are welcome.','I guarded the biscuits. Some of them survived.','You two are my favourite humans. Do not tell the hobbits.','A sock has gone missing. I know nothing.','Resting is also a noble quest.','I tried to help with the dishes. They were very breakable.','Small flames still keep a house warm.','I counted the crumbs. Then I ate the evidence.'];
+const knows=id=>(S.spells[id]||0)>Date.now();
+const magicOf=(id,base)=>knows(id)&&S.magic[id]!==undefined?S.magic[id]:base;
+let said='';
+function learn(){
+  const ids=Object.keys(SPELLS),unknown=ids.filter(i=>!knows(i));
+  const id=unknown.length?unknown[Math.floor(Math.random()*unknown.length)]:ids.sort((a,b)=>S.spells[a]-S.spells[b])[0];
+  S.spells[id]=Date.now()+SPELL_DAYS*864e5;S.news=id;return id;
+}
+function applySky(){
+  const c=SKIES[magicOf('sky','')];
+  document.body.style.background=c?c[0]:'';
+  let st=document.getElementById('sky');
+  if(!st){st=document.createElement('style');st.id='sky';document.head.appendChild(st)}
+  st.textContent=c?`.card{background:${c[1]}}`:'';
+}
+function creature(st){
+  const w=magicOf('weather',''),sky=w?`<div style="text-align:center;letter-spacing:14px;font-size:22px">${w.repeat(6)}</div>`:'';
+  const hat=magicOf('hat',''),pet=magicOf('pet','');
+  const low=hat==='🧣'||hat==='👓';
+  const h=hat?`<div style="font-size:34px;line-height:1">${hat}</div>`:'';
+  return `${sky}<div style="text-align:center">${low?'':h}<div class="dragon" style="font-size:${magicOf('size',76)}px"><span style="display:inline-block;font-size:${magicOf('size',76)}px;filter:hue-rotate(${magicOf('hue',0)}deg)">${st[1]}</span>${pet?`<span style="font-size:36px">${pet}</span>`:''}</div>${low?h:''}</div>`;
+}
+function spellbook(){
+  let h='<h2>✨ Spellbook</h2>';
+  if(S.news&&knows(S.news))h+=`<div class="card fixed"><b>You learned ${SPELLS[S.news].name}!</b><div>${SPELLS[S.news].desc}</div><div class="row"><button class="main" id="gotit">Wonderful</button></div></div>`;
+  const known=Object.keys(SPELLS).filter(knows);
+  if(!known.length)return h+'<div class="card muted">The pages are blank. Finish every step of a quest to learn your first spell.</div>';
+  for(const id of known){
+    const sp=SPELLS[id],left=Math.ceil((S.spells[id]-Date.now())/864e5);
+    h+=`<div class="card"><b>${sp.name}</b><div class="muted">${sp.desc} Fades in ${left} day${left===1?'':'s'}.</div>`;
+    if(sp.opts)h+=`<select data-spell="${id}">${sp.opts.map(([v,l],i)=>`<option value="${i}" ${String(magicOf(id,sp.opts[0][0]))===String(v)?'selected':''}>${l}</option>`).join('')}</select>`;
+    else h+=`<div class="row"><button data-cast="${id}">Cast</button></div>`;
+    h+='</div>';
+  }
+  return h+(said?`<div class="card fixed">${esc(said)}</div>`:'');
+}
+function cast(id){
+  if(!knows(id))return;
+  if(id==='speak')said=`${S.dragon}: “${SAYINGS[Math.floor(Math.random()*SAYINGS.length)]}”`;
+  else if(id==='fortune'){
+    const list=draw();
+    said=list.length?'The mists reveal: '+S.jobs.find(j=>j.id===list[Math.floor(Math.random()*list.length)].id).name:'The mists show nothing that fits. Try allowing more time.';
+  }else{
+    const j=urgentList()[0];
+    if(!j){said='Nothing is urgent. Time may flow.'}
+    else{lastUndo=JSON.stringify(S);j.snooze=dstr(new Date());j.updated=Date.now();hand=null;said=j.name+' is frozen until tomorrow.';save();toast(said,true)}
+  }
+  render();
+}
+function upgrade(){
+  S.days=S.days||[2,0,0,1,0,1,2];S.dayOver=S.dayOver||{};S.spells=S.spells||{};S.magic=S.magic||{};
+  if(!S.moreQuests){
+    const q=(n,t,e,steps)=>{if(!S.jobs.some(j=>j.name===n))S.jobs.push(job(n,'quest',t,e,1,{steps,step:0,deadline:''}))};
+    q('Tame the junk drawer',2,1,['Tip it out and bin the rubbish','Put back what you use']);
+    q('Clear the paperwork pile',2,2,['Sort into keep and recycle','File or deal with what is left']);
+    q('Conquer the shoe pile',1,1,['Pair them up and put them away']);
+    q('Sort outgrown clothes',3,2,['Pick out what no longer fits','Bag it up','Take it away or pass it on']);
+    S.moreQuests=true;
+  }
+}
 
 let S,saveOK=true;
 try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){}
@@ -226,7 +300,7 @@ function complete(id){
   S.warmth+=p;
   if(j.type==='quest'){
     text+=': '+j.steps[j.step];j.step++;S.stone+=p;
-    if(j.step>=j.steps.length)S.glass++;
+    if(j.step>=j.steps.length){S.glass++;learn()}
   }else S.wood+=p;
   delete j.flag;delete j.forWho;delete j.planDate;delete j.assign;delete j.hideUntil;
   j.lastDone=Date.now();j.updated=Date.now();
@@ -234,7 +308,7 @@ function complete(id){
   save();
   if(hand)hand=hand.filter(c=>c.id!==id);
   const after=stage();
-  toast(after!==before?`${S.dragon} has grown! Now: ${after[2]} ${after[1]}`:`+${p} warmth and ${p} ${j.type==='quest'?'stone':'wood'}. Well done!`,true);
+  toast(j.type==='quest'&&j.step>=j.steps.length?'Quest complete! A new spell is in your spellbook on Home.':after!==before?`${S.dragon} has grown! Now: ${after[2]} ${after[1]}`:`+${p} warmth and ${p} ${j.type==='quest'?'stone':'wood'}. Well done!`,true);
   render();
 }
 function stage(){return STAGES.filter(s=>S.warmth>=s[0]).pop()}
@@ -255,7 +329,7 @@ function home(){
   const st=stage(),next=STAGES[STAGES.indexOf(st)+1];
   const pct=next?(S.warmth-st[0])/(next[0]-st[0])*100:100;
   const fixed=S.jobs.filter(j=>j.active&&j.type==='fixed'&&fixedDue(j));
-  let h=`<div class="card"><div class="dragon">${st[1]}</div><div style="text-align:center"><b>${esc(S.dragon)}</b> · ${st[2]}</div>
+  let h=`<div class="card">${creature(st)}<div style="text-align:center"><b>${esc(S.dragon)}${magicOf('title','')?' '+magicOf('title',''):''}</b> · ${st[2]}</div>
   <div class="bar"><i style="width:${pct}%"></i></div>
   <div class="muted" style="text-align:center">${next?next[0]-S.warmth+' more warmth to grow':'Fully grown and very content'}<br>🪵 ${S.wood} wood · 🪨 ${S.stone} stone · 🔮 ${S.glass} dragon glass</div></div>`;
   if(!saveOK)h+='<div class="card fixed">This browser is not saving your progress. Open the game in Chrome, outside private mode.</div>';
@@ -270,7 +344,7 @@ function home(){
     h+=hand.length?hand.map(c=>jobCard(S.jobs.find(j=>j.id===c.id),c.label)).join('')
       :'<div class="card">Nothing waiting that fits. Put your feet up, or choose more time.</div>';
   }
-  return h;
+  return h+spellbook();
 }
 function jobsView(){
   if(editing)return editor();
@@ -326,6 +400,7 @@ function settings(){
 }
 function render(){
   document.getElementById('app').innerHTML=tab==='home'?home():tab==='week'?weekView():tab==='jobs'?jobsView():settings();
+  applySky();
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));
 }
 
@@ -335,6 +410,8 @@ document.addEventListener('click',ev=>{
   if(d.tab){tab=d.tab;editing=null;render();scrollTo(0,0)}
   else if(d.set){S[d.set]=+d.v;hand=null;save();render()}
   else if(d.done)complete(d.done);
+  else if(d.cast)cast(d.cast);
+  else if(b.id==='gotit'){delete S.news;save();render()}
   else if(d.open){openItem=openItem===d.open?null:d.open;render()}
   else if(d.leave||d.remove||d.flag){
     const j=S.jobs.find(x=>x.id===(d.leave||d.remove||d.flag));lastUndo=JSON.stringify(S);
@@ -378,7 +455,8 @@ document.addEventListener('submit',ev=>{
 });
 document.addEventListener('change',ev=>{
   const t=ev.target;
-  if(t.dataset.level){S.dayOver[t.dataset.level]=+t.value;save();render()}
+  if(t.dataset.spell){const id=t.dataset.spell;if(knows(id)){S.magic[id]=SPELLS[id].opts[+t.value][0];save()}render()}
+  else if(t.dataset.level){S.dayOver[t.dataset.level]=+t.value;save();render()}
   else if(t.dataset.move||t.dataset.assign!==undefined){
     const j=S.jobs.find(x=>x.id===(t.dataset.move||t.dataset.assign));
     if(t.dataset.move){j.planDate=t.value;openItem=null}
