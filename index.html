@@ -244,6 +244,34 @@ function upgrade(){
     q('Sort outgrown clothes',3,2,['Pick out what no longer fits','Bag it up','Take it away or pass it on']);
     S.moreQuests=true;
   }
+  if(!S.house){
+    const ren=(a,b)=>{const j=S.jobs.find(x=>x.name===a);if(j)j.name=b};
+    ren('Hoover downstairs','Hoover bottom floor (kitchen, hall, living room)');
+    ren('Hoover upstairs','Hoover middle floor (nursery, study, small bedroom, hall)');
+    ren('Hoover the stairs','Hoover stairs: bottom to middle floor');
+    ren('Mop floors','Mop kitchen, hall and WC');
+    ren('Clean the toilet','Clean the downstairs WC');
+    ren('Clean the bathroom','Clean middle floor bathroom');
+    ren('Change bed sheets','Change sheets: top bedroom');
+    const add=(name,time,effort,imp,every)=>{if(!S.jobs.some(j=>j.name===name))S.jobs.push(job(name,'upkeep',time,effort,imp,{every}))};
+    add('Hoover stairs: middle to top floor',1,3,2,7);
+    add('Hoover top floor bedroom',1,2,2,7);
+    add('Clean top floor bathroom',3,2,2,7);
+    add('Clean toilet: middle bathroom',1,2,2,4);
+    add('Clean toilet: top bathroom',1,2,2,4);
+    add('Mop both bathroom floors',2,2,2,14);
+    add('Change cot sheets: nursery',1,2,2,7);
+    add('Change sheets: small bedroom',2,2,1,28);
+    add('Tidy the nursery',2,1,2,2);
+    add('Empty the nursery nappy bin',1,1,2,2);
+    add('Tidy the study',2,1,1,14);
+    add('Tidy the small bedroom',2,1,1,14);
+    add('Tidy the top bedroom',2,1,1,7);
+    add('Clear the halls and stairs',1,1,2,3);
+    add('Dust the living room and study',2,1,1,14);
+    add('Dust the bedrooms and nursery',2,1,1,14);
+    S.house=true;
+  }
 }
 
 let S,saveOK=true;
