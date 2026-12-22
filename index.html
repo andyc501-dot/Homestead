@@ -30,6 +30,7 @@ nav button{flex:1}
 <div id="toast"><span></span><button id="undo">Undo</button></div>
 <nav>
 <button data-tab="home">🏡 Home</button>
+<button data-tab="week">🗓️ Week</button>
 <button data-tab="jobs">📜 Jobs</button>
 <button data-tab="settings">⚙️ Settings</button>
 </nav>
@@ -72,9 +73,109 @@ function starter(){
 }
 function fresh(){return{v:1,people:['Player 1','Player 2'],dragon:'Ember',who:0,energy:2,time:2,warmth:0,wood:0,stone:0,glass:0,jobs:starter(),history:[]}}
 
+const LEVELS=['Very busy','Normal','Least busy'];
+const addDays=n=>{const d=new Date();d.setHours(12,0,0,0);d.setDate(d.getDate()+n);return d};
+const essential=j=>Math.max(...j.imp)===3;
+const open=j=>j.active&&!(j.type==='quest'&&j.step>=j.steps.length);
+function isUrgent(j){
+  if(!open(j)||j.type==='fixed')return false;
+  if(j.flag||j.forWho!=null)return true;
+  if(j.type==='quest')return !!j.deadline&&dayNo(parseD(j.deadline))-dayNo(new Date())<=2;
+  return essential(j)&&(!j.lastDone||ratio(j)>1.5);
+}
+function urgentList(){
+  const rank=j=>(j.flag?20:0)+(j.forWho===S.who?10:0)+urgency(j);
+  return S.jobs.filter(j=>isUrgent(j)&&j.snooze!==dstr(new Date())).sort((a,b)=>rank(b)-rank(a)).slice(0,3);
+}
+function urgentCard(j){
+  const why=j.forWho!=null?esc(S.people[1-j.forWho])+' left this for '+esc(S.people[j.forWho]):j.flag?'🚩 Flagged as urgent':j.type==='quest'?'Deadline is close':j.lastDone?'Overdue':'Essential, not yet done';
+  return `<div class="card fixed"><div class="muted">${why}</div><b>${esc(j.name)}</b>${j.type==='quest'?`<div>➜ ${esc(j.steps[j.step])}</div>`:''}
+  <div class="muted">${TIMES[j.time-1]} · ${EFFORTS[j.effort[S.who]-1]}</div>
+  <div class="row"><button class="main" data-done="${j.id}">✓ Done</button><button data-skip="${j.id}">Not today</button></div>
+  ${j.forWho===1-S.who?'':`<div class="row"><button data-leave="${j.id}">Leave for ${esc(S.people[1-S.who])}</button></div>`}</div>`;
+}
+function fixedOn(j,d){
+  const diff=dayNo(d)-dayNo(parseD(j.date));
+  return diff>=0&&diff%(7*j.weeks)===0&&!(j.lastDone&&dstr(new Date(j.lastDone))>=dstr(d));
+}
+function makePlan(){
+  const today=dayNo(new Date()),days=[];
+  for(let i=0;i<7;i++){
+    const d=addDays(i),key=dstr(d);
+    const level=S.dayOver[key]??S.days[d.getDay()];
+    days.push({d,key,level,items:[],points:0,count:0});
+  }
+  const size=j=>j.time*(j.effort[0]+j.effort[1])/2;
+  const put=(i,j,extra)=>{days[i].items.push(Object.assign({j},extra));if(j.type!=='fixed'){days[i].points+=size(j);days[i].count++}};
+  const fits=(day,j)=>{
+    if(day.items.some(x=>x.j===j))return false;
+    if(day.level===0)return j.time===1&&Math.max(...j.effort)<3&&day.count<2;
+    if(day.level===1)return j.time<3&&day.points+size(j)<=8;
+    return day.points+size(j)<=18;
+  };
+  days.forEach((day,i)=>S.jobs.filter(j=>j.active&&j.type==='fixed'&&fixedOn(j,day.d)).forEach(j=>put(i,j)));
+  const queue=[],waiting=[];
+  for(const j of S.jobs){
+    if(!open(j)||j.type==='fixed'||(j.hideUntil&&j.hideUntil>days[0].key))continue;
+    let due=0;
+    if(j.type==='upkeep'&&j.lastDone)due=Math.max(0,dayNo(new Date(j.lastDone))+j.every-today);
+    if(j.snooze===days[0].key)due=Math.max(due,1);
+    const pinned=j.planDate?days.findIndex(x=>x.key===j.planDate):-1;
+    if(pinned>=0){
+      put(pinned,j,{pinned:true});
+      if(j.type==='upkeep')queue.push({j,due:pinned+j.every});
+    }else queue.push({j,due,first:true});
+  }
+  const weight=q=>(isUrgent(q.j)?20:0)+(q.j.imp[0]+q.j.imp[1])*2+(q.j.type==='upkeep'?Math.min(ratio(q.j),3):urgency(q.j));
+  while(queue.length){
+    queue.sort((a,b)=>a.due-b.due||weight(b)-weight(a));
+    const q=queue.shift(),j=q.j;
+    if(q.due>6)continue;
+    const must=(essential(j)&&j.type==='upkeep'&&j.every<=1)||(q.first&&isUrgent(j)&&!(j.type==='upkeep'&&!j.lastDone&&!j.flag&&j.forWho==null));
+    let i=q.due;
+    if(!must){
+      while(i<7&&!fits(days[i],j))i++;
+      if(essential(j)&&i>q.due+1){
+        const k=days.findIndex((d,n)=>n>=q.due&&d.level>0&&!d.items.some(x=>x.j===j));
+        if(k>=0)i=k;
+      }
+    }
+    if(i>6){if(q.first)waiting.push(j);continue}
+    if(!days[i].items.some(x=>x.j===j))put(i,j);
+    if(j.type==='upkeep')queue.push({j,due:i+j.every});
+  }
+  return{days,waiting};
+}
+let openItem=null;
+function planRow(j,key,i,pinned){
+  const id=key+'|'+j.id,who=j.assign!=null?' · '+esc(S.people[j.assign]):'';
+  let h=`<div style="margin-top:8px"><button data-open="${id}" style="width:100%;text-align:left">${j.flag?'🚩 ':''}${esc(j.name)}${j.type==='quest'?': '+esc(j.steps[j.step]):''}<span style="opacity:.75">${j.type==='fixed'?' · fixed':pinned?' · moved':''}${who}</span></button>`;
+  if(openItem===id){
+    h+=`<label>Who<select data-assign="${j.id}"><option value="">Either of us</option>${S.people.map((n,p)=>`<option value="${p}" ${j.assign===p?'selected':''}>${esc(n)}</option>`).join('')}</select></label>`;
+    if(j.type!=='fixed'){
+      h+=`<label>Day<select data-move="${j.id}">${Array.from({length:7},(_,n)=>{const d=addDays(n);return`<option value="${dstr(d)}" ${dstr(d)===key?'selected':''}>${n?DAYS[d.getDay()]:'Today'}</option>`}).join('')}</select></label>
+      <div class="row">${i===0?`<button class="main" data-done="${j.id}">✓ Done</button>`:''}<button data-remove="${j.id}">Remove for a week</button></div>`;
+    }else if(i===0)h+=`<div class="row"><button class="main" data-done="${j.id}">✓ Done</button></div>`;
+  }
+  return h+'</div>';
+}
+function weekView(){
+  const{days,waiting}=makePlan();
+  let h='<h1>Week ahead</h1><div class="muted">A draft. Tap a job to move it or give it to someone. It redraws itself as things get done.</div>';
+  days.forEach((day,i)=>{
+    h+=`<div class="card"><b>${i?DAYS[day.d.getDay()]:'Today'}</b> <span class="muted">${day.d.toLocaleDateString('en-GB',{day:'numeric',month:'short'})}</span>
+    <select data-level="${day.key}">${options(LEVELS,day.level,0)}</select>
+    ${day.items.map(x=>planRow(x.j,day.key,i,x.pinned)).join('')||'<div class="muted">Nothing planned. Enjoy it.</div>'}</div>`;
+  });
+  if(waiting.length)h+=`<h2>Can wait for another week</h2><div class="card">${waiting.map(j=>`<div>${esc(j.name)}</div>`).join('')}</div>`;
+  return h;
+}
+function upgrade(){S.days=S.days||[2,0,0,1,0,1,2];S.dayOver=S.dayOver||{}}
+
 let S,saveOK=true;
 try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){}
 if(!S||!S.jobs)S=fresh();
+upgrade();
 function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){saveOK=false}}
 
 let tab='home',hand=null,editing=null,lastUndo=null,toastTimer;
@@ -103,7 +204,8 @@ function status(j){
 }
 function draw(){
   const today=dstr(new Date()),w=S.who;
-  let pool=S.jobs.filter(j=>j.active&&j.type!=='fixed'&&j.snooze!==today&&j.time<=S.time&&
+  const shown=urgentList().map(j=>j.id);
+  let pool=S.jobs.filter(j=>!shown.includes(j.id)&&j.active&&j.type!=='fixed'&&j.snooze!==today&&j.time<=S.time&&
     (j.type==='upkeep'?ratio(j)>=.8:j.step<j.steps.length));
   const score=j=>urgency(j)*(j.imp[0]+j.imp[1])/2+Math.random()*.3;
   const out=[];
@@ -126,6 +228,7 @@ function complete(id){
     text+=': '+j.steps[j.step];j.step++;S.stone+=p;
     if(j.step>=j.steps.length)S.glass++;
   }else S.wood+=p;
+  delete j.flag;delete j.forWho;delete j.planDate;delete j.assign;delete j.hideUntil;
   j.lastDone=Date.now();j.updated=Date.now();
   S.history.push({id:uid(),type:'done',at:Date.now(),who:S.who,jobId:j.id,name:text,time:j.time,effort:j.effort[S.who],points:p});
   save();
@@ -157,6 +260,8 @@ function home(){
   <div class="muted" style="text-align:center">${next?next[0]-S.warmth+' more warmth to grow':'Fully grown and very content'}<br>🪵 ${S.wood} wood · 🪨 ${S.stone} stone · 🔮 ${S.glass} dragon glass</div></div>`;
   if(!saveOK)h+='<div class="card fixed">This browser is not saving your progress. Open the game in Chrome, outside private mode.</div>';
   h+='<h2>Who is playing?</h2>'+chips('who',S.people.map((n,i)=>[i,n]));
+  const urgent=urgentList();
+  if(urgent.length)h+='<h2>Needs attention</h2>'+urgent.map(urgentCard).join('');
   if(fixed.length)h+='<h2>Today\'s fixed chores</h2>'+fixed.map(j=>jobCard(j,'','fixed')).join('');
   h+='<h2>How is your energy?</h2>'+chips('energy',[[1,'Running on empty'],[2,'OK'],[3,'Good']]);
   h+='<h2>How long have you got?</h2>'+chips('time',[[1,'5 min'],[2,'20 min'],[3,'Longer']]);
@@ -173,7 +278,7 @@ function jobsView(){
   for(const[type,title]of[['fixed','Fixed-day chores'],['upkeep','Chores of the Hearth'],['quest','Quests']]){
     h+=`<h2>${title}</h2>`+S.jobs.filter(j=>j.type===type).map(j=>`<div class="card" style="${j.active?'':'opacity:.5'}">
     <b>${esc(j.name)}</b><div class="muted">${status(j)}${j.active?'':' · switched off'}${Math.abs(j.imp[0]-j.imp[1])===2?' · 💬 worth a chat: you rate its importance very differently':''}</div>
-    <div class="row">${j.active&&!(j.type==='quest'&&j.step>=j.steps.length)?`<button data-done="${j.id}">✓ Done</button>`:''}<button data-edit="${j.id}">Edit</button></div></div>`).join('');
+    <div class="row">${j.active&&!(j.type==='quest'&&j.step>=j.steps.length)?`<button data-done="${j.id}">✓ Done</button>`:''}${open(j)&&j.type!=='fixed'?`<button data-flag="${j.id}">${j.flag?'Unflag':'🚩 Urgent'}</button>`:''}<button data-edit="${j.id}">Edit</button></div></div>`).join('');
   }
   return h;
 }
@@ -216,10 +321,11 @@ function settings(){
   <label>Dragon's name<input id="dname" value="${esc(S.dragon)}"></label></div>
   <h2>Backup</h2><div class="card"><div class="muted">Your progress lives only on this phone. Save a backup now and then.</div>
   <div class="row"><button id="export">Save backup</button><label class="btn" style="text-align:center">Restore<input type="file" id="import" accept=".json,application/json" hidden></label></div></div>
+  <h2>Usual week</h2><div class="card">${[1,2,3,4,5,6,0].map(n=>`<label>${DAYS[n]}<select data-usual="${n}">${options(LEVELS,S.days[n],0)}</select></label>`).join('')}</div>
   <h2>Recently done</h2><div class="card">${recent.map(e=>`<div>${esc(e.name)}<div class="muted">${esc(S.people[e.who])} · ${new Date(e.at).toLocaleString('en-GB',{dateStyle:'medium',timeStyle:'short'})}</div></div>`).join('')||'<span class="muted">Nothing yet.</span>'}</div>`;
 }
 function render(){
-  document.getElementById('app').innerHTML=tab==='home'?home():tab==='jobs'?jobsView():settings();
+  document.getElementById('app').innerHTML=tab==='home'?home():tab==='week'?weekView():tab==='jobs'?jobsView():settings();
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));
 }
 
@@ -229,6 +335,15 @@ document.addEventListener('click',ev=>{
   if(d.tab){tab=d.tab;editing=null;render();scrollTo(0,0)}
   else if(d.set){S[d.set]=+d.v;hand=null;save();render()}
   else if(d.done)complete(d.done);
+  else if(d.open){openItem=openItem===d.open?null:d.open;render()}
+  else if(d.leave||d.remove||d.flag){
+    const j=S.jobs.find(x=>x.id===(d.leave||d.remove||d.flag));lastUndo=JSON.stringify(S);
+    let msg;
+    if(d.leave){j.forWho=1-S.who;j.assign=j.forWho;msg='Left for '+S.people[j.forWho]+'.'}
+    else if(d.remove){j.hideUntil=dstr(addDays(7));delete j.planDate;msg='Removed from the plan for a week.'}
+    else{j.flag=!j.flag;if(j.flag)delete j.snooze;else delete j.forWho;msg=j.flag?'Flagged as urgent.':'Flag removed.'}
+    j.updated=Date.now();hand=null;save();render();toast(msg,true);
+  }
   else if(d.skip){
     const j=S.jobs.find(x=>x.id===d.skip);lastUndo=JSON.stringify(S);
     j.snooze=dstr(new Date());j.updated=Date.now();
@@ -263,14 +378,23 @@ document.addEventListener('submit',ev=>{
 });
 document.addEventListener('change',ev=>{
   const t=ev.target;
-  if(t.id==='type'){readForm();fillType(editing);render()}
+  if(t.dataset.level){S.dayOver[t.dataset.level]=+t.value;save();render()}
+  else if(t.dataset.move||t.dataset.assign!==undefined){
+    const j=S.jobs.find(x=>x.id===(t.dataset.move||t.dataset.assign));
+    if(t.dataset.move){j.planDate=t.value;openItem=null}
+    else if(t.value===''){delete j.assign;delete j.forWho}
+    else{j.assign=+t.value;delete j.forWho}
+    j.updated=Date.now();save();render();
+  }
+  else if(t.dataset.usual){S.days[+t.dataset.usual]=+t.value;save()}
+  else if(t.id==='type'){readForm();fillType(editing);render()}
   else if(t.dataset.name){S.people[+t.dataset.name]=t.value.trim()||'Player '+(+t.dataset.name+1);save()}
   else if(t.id==='dname'){S.dragon=t.value.trim()||'Ember';save()}
   else if(t.id==='import'&&t.files[0]){
     t.files[0].text().then(x=>{
       const n=JSON.parse(x);
       if(!Array.isArray(n.jobs)||!Array.isArray(n.history)||!Array.isArray(n.people))throw 0;
-      if(confirm('Replace everything on this phone with the backup?')){S=n;hand=null;lastUndo=null;save();render();toast('Backup restored.')}
+      if(confirm('Replace everything on this phone with the backup?')){S=n;upgrade();hand=null;lastUndo=null;save();render();toast('Backup restored.')}
     }).catch(()=>toast('That file is not a Homestead backup.'));
   }
 });
