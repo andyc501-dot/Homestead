@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1f2a24">
+<title>Homestead</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#1f2a24;color:#f3ead8;font:17px/1.4 system-ui,sans-serif;padding-bottom:84px}
+main{max-width:520px;margin:auto;padding:14px}
+h1{font-size:1.4rem;margin:4px 0 10px}h2{font-size:1.1rem;margin:20px 0 8px;color:#f0c674}
+.card{background:#2e3d34;border-radius:14px;padding:14px;margin:10px 0}
+.fixed{border:2px solid #f0c674}
+.muted{color:#b9c4b4;font-size:.88rem}
+button,.btn{font:inherit;border:0;border-radius:10px;padding:12px 14px;background:#48604f;color:#fff;min-height:46px;cursor:pointer}
+button.main,button.on{background:#f0c674;color:#231b0c;font-weight:600}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.row>*{flex:1}
+input,select,textarea{font:inherit;width:100%;padding:10px;border-radius:8px;border:1px solid #6b8070;background:#17201b;color:#fff;margin:4px 0 10px}
+.dragon{font-size:76px;text-align:center;line-height:1.1}
+.bar{height:12px;background:#17201b;border-radius:6px;overflow:hidden;margin:8px 0}.bar i{display:block;height:100%;background:#e8894a}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;gap:6px;padding:8px 8px calc(8px + env(safe-area-inset-bottom));background:#141b17}
+nav button{flex:1}
+#toast{position:fixed;left:12px;right:12px;bottom:86px;background:#f3ead8;color:#231b0c;border-radius:12px;padding:12px;display:none;align-items:center;gap:10px;max-width:496px;margin:auto}
+#toast span{flex:1}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<div id="toast"><span></span><button id="undo">Undo</button></div>
+<nav>
+<button data-tab="home">🏡 Home</button>
+<button data-tab="jobs">📜 Jobs</button>
+<button data-tab="settings">⚙️ Settings</button>
+</nav>
+<script>
+"use strict";
+const KEY='homestead-v1';
+const TIMES=['Quick (under 5 min)','Medium (5–20 min)','Long (over 20 min)'];
+const EFFORTS=['Easy','Moderate','Hard'];
+const IMPS=['Nice to do','Matters','Essential'];
+const DAYS=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+const STAGES=[[0,'🥚','Egg'],[30,'🐣','Hatchling'],[150,'🦎','Youngster'],[500,'🐉','Full-grown dragon']];
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const dstr=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const parseD=s=>{const[y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d)};
+const dayNo=d=>Math.round(Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())/864e5);
+const nextWeekday=(wd,extra=0)=>{const d=new Date();d.setDate(d.getDate()+(wd-d.getDay()+7)%7+extra);return dstr(d)};
+
+function job(name,type,time,effort,imp,more){
+  return Object.assign({id:uid(),name,type,time,effort:[effort,effort],imp:[imp,imp],active:true,every:7,lastDone:null,snooze:null,updated:Date.now()},more);
+}
+function starter(){
+  const u=(n,t,e,i,days)=>job(n,'upkeep',t,e,i,{every:days});
+  const f=(n,t,e,i,date,weeks)=>job(n,'fixed',t,e,i,{date,weeks});
+  const q=(n,t,e,i,steps)=>job(n,'quest',t,e,i,{steps,step:0,deadline:''});
+  return [
+    u('Wash the dishes / load the dishwasher',2,1,3,1),u('Empty the dishwasher',2,1,2,1),
+    u('Wipe kitchen surfaces',1,1,2,1),u('Clean the hob',2,2,2,7),u('Clean the oven',3,3,1,90),
+    u('Clear out the fridge',2,2,2,14),u('Food shopping',3,2,3,7),u('Plan meals',2,2,2,7),
+    u('Put a wash on',1,1,3,3),u('Hang up washing',2,2,3,3),u('Put washing away',3,1,2,3),
+    u('Change bed sheets',2,2,2,14),u('Tidy the living room',2,2,2,2),u('Hoover downstairs',2,2,2,7),
+    u('Hoover upstairs',2,2,2,7),u('Hoover the stairs',1,3,2,7),u('Mop floors',2,2,2,14),
+    u('Clean the toilet',1,2,3,4),u('Clean the bathroom',3,2,2,7),u('Take out kitchen rubbish',1,1,3,3),
+    u('Water the plants',1,1,2,4),u('Check post and bills',2,2,3,7),
+    f('Bins: general waste',1,2,3,nextWeekday(1),2),f('Bins: recycling',1,2,3,nextWeekday(1,7),2),
+    f('Get school PE kit ready',1,1,3,nextWeekday(0),1),
+    q('Declutter one cupboard',2,2,1,['Empty it out','Sort: keep, donate, bin','Put back what you are keeping','Take away the rest']),
+    q('Fix something that is broken',2,2,2,['Decide what to fix','Get the parts or tools','Do the repair'])
+  ];
+}
+function fresh(){return{v:1,people:['Player 1','Player 2'],dragon:'Ember',who:0,energy:2,time:2,warmth:0,wood:0,stone:0,glass:0,jobs:starter(),history:[]}}
+
+let S,saveOK=true;
+try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){}
+if(!S||!S.jobs)S=fresh();
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){saveOK=false}}
+
+let tab='home',hand=null,editing=null,lastUndo=null,toastTimer;
+
+function occurrence(j){
+  const today=dayNo(new Date()),start=dayNo(parseD(j.date)),p=7*j.weeks;
+  if(today<start)return null;
+  const d=parseD(j.date);d.setDate(d.getDate()+Math.floor((today-start)/p)*p);return d;
+}
+function fixedDue(j){
+  const now=new Date();let d=occurrence(j);if(!d)return false;
+  const open=new Date(d);open.setHours(17);
+  const close=new Date(d);close.setDate(close.getDate()+1);close.setHours(12);
+  return now>=open&&now<close&&!(j.lastDone>=d.getTime())&&j.snooze!==dstr(now);
+}
+function ratio(j){return j.lastDone?(dayNo(new Date())-dayNo(new Date(j.lastDone)))/j.every:1}
+function urgency(j){
+  if(j.type==='upkeep')return Math.min(ratio(j),3);
+  if(!j.deadline)return .6;
+  return 1+Math.max(0,(14-(dayNo(parseD(j.deadline))-dayNo(new Date())))/7);
+}
+function status(j){
+  if(j.type==='fixed')return j.weeks==1?'Every '+DAYS[parseD(j.date).getDay()]:'Every other '+DAYS[parseD(j.date).getDay()];
+  if(j.type==='quest')return j.step>=j.steps.length?'Quest complete':'Step '+(j.step+1)+' of '+j.steps.length;
+  const r=ratio(j);return r<.8?'Fresh':r<=1.5?'Due':'Overdue';
+}
+function draw(){
+  const today=dstr(new Date()),w=S.who;
+  let pool=S.jobs.filter(j=>j.active&&j.type!=='fixed'&&j.snooze!==today&&j.time<=S.time&&
+    (j.type==='upkeep'?ratio(j)>=.8:j.step<j.steps.length));
+  const score=j=>urgency(j)*(j.imp[0]+j.imp[1])/2+Math.random()*.3;
+  const out=[];
+  const take=(label,list)=>{const j=list[0];if(j){out.push({label,id:j.id});pool=pool.filter(x=>x!==j)}};
+  const by=(list,fn)=>list.map(j=>[fn(j),j]).sort((a,b)=>b[0]-a[0]).map(x=>x[1]);
+  take('The pressing one',by(pool,score));
+  take('The easy win',by(pool.filter(j=>j.effort[w]<=S.energy),j=>-(j.effort[w]*j.time)*10+score(j)));
+  const rest=pool.filter(j=>j.effort[w]<=S.energy);
+  take('The wildcard',by(rest,j=>(j.type==='quest'?1:0)+Math.random()*2));
+  return out;
+}
+function points(j){return j.time*j.effort[S.who]}
+function complete(id){
+  const j=S.jobs.find(x=>x.id===id);if(!j)return;
+  lastUndo=JSON.stringify(S);
+  const p=points(j),before=stage();
+  let text=j.name;
+  S.warmth+=p;
+  if(j.type==='quest'){
+    text+=': '+j.steps[j.step];j.step++;S.stone+=p;
+    if(j.step>=j.steps.length)S.glass++;
+  }else S.wood+=p;
+  j.lastDone=Date.now();j.updated=Date.now();
+  S.history.push({id:uid(),type:'done',at:Date.now(),who:S.who,jobId:j.id,name:text,time:j.time,effort:j.effort[S.who],points:p});
+  save();
+  if(hand)hand=hand.filter(c=>c.id!==id);
+  const after=stage();
+  toast(after!==before?`${S.dragon} has grown! Now: ${after[2]} ${after[1]}`:`+${p} warmth and ${p} ${j.type==='quest'?'stone':'wood'}. Well done!`,true);
+  render();
+}
+function stage(){return STAGES.filter(s=>S.warmth>=s[0]).pop()}
+function toast(msg,canUndo){
+  const t=document.getElementById('toast');t.style.display='flex';t.querySelector('span').textContent=msg;
+  document.getElementById('undo').style.display=canUndo?'':'none';
+  clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.style.display='none',6000);
+}
+const chips=(key,opts)=>'<div class="row">'+opts.map(([v,l])=>`<button data-set="${key}" data-v="${v}" class="${S[key]==v?'on':''}">${esc(l)}</button>`).join('')+'</div>';
+
+function jobCard(j,label,cls){
+  return `<div class="card ${cls||''}">${label?`<div class="muted">${label}</div>`:''}
+  <b>${esc(j.name)}</b>${j.type==='quest'?`<div>➜ ${esc(j.steps[j.step])}</div>`:''}
+  <div class="muted">${TIMES[j.time-1]} · ${EFFORTS[j.effort[S.who]-1]} · worth ${points(j)}</div>
+  <div class="row"><button class="main" data-done="${j.id}">✓ Done</button><button data-skip="${j.id}">Not today</button></div></div>`;
+}
+function home(){
+  const st=stage(),next=STAGES[STAGES.indexOf(st)+1];
+  const pct=next?(S.warmth-st[0])/(next[0]-st[0])*100:100;
+  const fixed=S.jobs.filter(j=>j.active&&j.type==='fixed'&&fixedDue(j));
+  let h=`<div class="card"><div class="dragon">${st[1]}</div><div style="text-align:center"><b>${esc(S.dragon)}</b> · ${st[2]}</div>
+  <div class="bar"><i style="width:${pct}%"></i></div>
+  <div class="muted" style="text-align:center">${next?next[0]-S.warmth+' more warmth to grow':'Fully grown and very content'}<br>🪵 ${S.wood} wood · 🪨 ${S.stone} stone · 🔮 ${S.glass} dragon glass</div></div>`;
+  if(!saveOK)h+='<div class="card fixed">This browser is not saving your progress. Open the game in Chrome, outside private mode.</div>';
+  h+='<h2>Who is playing?</h2>'+chips('who',S.people.map((n,i)=>[i,n]));
+  if(fixed.length)h+='<h2>Today\'s fixed chores</h2>'+fixed.map(j=>jobCard(j,'','fixed')).join('');
+  h+='<h2>How is your energy?</h2>'+chips('energy',[[1,'Running on empty'],[2,'OK'],[3,'Good']]);
+  h+='<h2>How long have you got?</h2>'+chips('time',[[1,'5 min'],[2,'20 min'],[3,'Longer']]);
+  h+='<div class="row"><button class="main" id="draw">🃏 Draw my cards</button></div>';
+  if(hand){
+    h+=hand.length?hand.map(c=>jobCard(S.jobs.find(j=>j.id===c.id),c.label)).join('')
+      :'<div class="card">Nothing waiting that fits. Put your feet up, or choose more time.</div>';
+  }
+  return h;
+}
+function jobsView(){
+  if(editing)return editor();
+  let h='<h1>Jobs</h1><div class="row"><button class="main" data-edit="new">+ Add a job</button></div>';
+  for(const[type,title]of[['fixed','Fixed-day chores'],['upkeep','Chores of the Hearth'],['quest','Quests']]){
+    h+=`<h2>${title}</h2>`+S.jobs.filter(j=>j.type===type).map(j=>`<div class="card" style="${j.active?'':'opacity:.5'}">
+    <b>${esc(j.name)}</b><div class="muted">${status(j)}${j.active?'':' · switched off'}${Math.abs(j.imp[0]-j.imp[1])===2?' · 💬 worth a chat: you rate its importance very differently':''}</div>
+    <div class="row">${j.active&&!(j.type==='quest'&&j.step>=j.steps.length)?`<button data-done="${j.id}">✓ Done</button>`:''}<button data-edit="${j.id}">Edit</button></div></div>`).join('');
+  }
+  return h;
+}
+const options=(list,sel,base=1)=>list.map((l,i)=>`<option value="${i+base}" ${i+base==sel?'selected':''}>${l}</option>`).join('');
+function editor(){
+  const j=editing;
+  let h=`<h1>${j.isNew?'New job':'Edit job'}</h1><form id="form">
+  <label>Name<input name="name" required value="${esc(j.name)}"></label>
+  <label>Type<select name="type" id="type"><option value="upkeep" ${j.type==='upkeep'?'selected':''}>Repeating chore</option><option value="fixed" ${j.type==='fixed'?'selected':''}>Fixed day</option><option value="quest" ${j.type==='quest'?'selected':''}>Quest (one-off project)</option></select></label>
+  <label>Time<select name="time">${options(TIMES,j.time)}</select></label>`;
+  if(j.type==='upkeep')h+=`<label>How often, in days<input name="every" type="number" min="1" required value="${j.every}"></label>`;
+  if(j.type==='fixed')h+=`<label>Next date to do it (shows from 5pm)<input name="date" type="date" required value="${j.date||dstr(new Date())}"></label>
+  <label>Repeats<select name="weeks">${options(['Every week','Every other week'],j.weeks||1)}</select></label>`;
+  if(j.type==='quest')h+=`<label>Steps, one per line<textarea name="steps" rows="5" required>${esc((j.steps||[]).join('\n'))}</textarea></label>
+  <label>Deadline (optional)<input name="deadline" type="date" value="${j.deadline||''}"></label>`;
+  S.people.forEach((n,i)=>{h+=`<h2>${esc(n)}</h2><label>Effort<select name="effort${i}">${options(EFFORTS,j.effort[i])}</select></label>
+  <label>Importance<select name="imp${i}">${options(IMPS,j.imp[i])}</select></label>`});
+  h+=`<label><input type="checkbox" name="active" style="width:auto" ${j.active?'checked':''}> This job applies to us</label>
+  <div class="row"><button class="main">Save</button><button type="button" id="cancel">Cancel</button></div>
+  ${j.isNew?'':'<div class="row"><button type="button" id="del">Delete job</button></div>'}</form>`;
+  return h;
+}
+function readForm(){
+  const f=new FormData(document.getElementById('form')),j=editing;
+  j.name=f.get('name');j.type=f.get('type');j.time=+f.get('time');
+  j.effort=[+f.get('effort0'),+f.get('effort1')];j.imp=[+f.get('imp0'),+f.get('imp1')];j.active=f.has('active');
+  if(f.has('every'))j.every=Math.max(1,+f.get('every')||7);
+  if(f.has('date')){j.date=f.get('date');j.weeks=+f.get('weeks')}
+  if(f.has('steps')){j.steps=f.get('steps').split('\n').map(s=>s.trim()).filter(Boolean);j.deadline=f.get('deadline')}
+}
+function fillType(j){
+  if(j.type==='fixed'&&!j.date){j.date=dstr(new Date());j.weeks=1}
+  if(j.type==='quest'){j.steps=j.steps||[];j.step=j.step||0;j.deadline=j.deadline||''}
+}
+function settings(){
+  const recent=S.history.filter(e=>e.type==='done').slice(-15).reverse();
+  return `<h1>Settings</h1><div class="card">
+  <label>Player 1 name<input data-name="0" value="${esc(S.people[0])}"></label>
+  <label>Player 2 name<input data-name="1" value="${esc(S.people[1])}"></label>
+  <label>Dragon's name<input id="dname" value="${esc(S.dragon)}"></label></div>
+  <h2>Backup</h2><div class="card"><div class="muted">Your progress lives only on this phone. Save a backup now and then.</div>
+  <div class="row"><button id="export">Save backup</button><label class="btn" style="text-align:center">Restore<input type="file" id="import" accept=".json,application/json" hidden></label></div></div>
+  <h2>Recently done</h2><div class="card">${recent.map(e=>`<div>${esc(e.name)}<div class="muted">${esc(S.people[e.who])} · ${new Date(e.at).toLocaleString('en-GB',{dateStyle:'medium',timeStyle:'short'})}</div></div>`).join('')||'<span class="muted">Nothing yet.</span>'}</div>`;
+}
+function render(){
+  document.getElementById('app').innerHTML=tab==='home'?home():tab==='jobs'?jobsView():settings();
+  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));
+}
+
+document.addEventListener('click',ev=>{
+  const b=ev.target.closest('button');if(!b)return;
+  const d=b.dataset;
+  if(d.tab){tab=d.tab;editing=null;render();scrollTo(0,0)}
+  else if(d.set){S[d.set]=+d.v;hand=null;save();render()}
+  else if(d.done)complete(d.done);
+  else if(d.skip){
+    const j=S.jobs.find(x=>x.id===d.skip);lastUndo=JSON.stringify(S);
+    j.snooze=dstr(new Date());j.updated=Date.now();
+    S.history.push({id:uid(),type:'skip',at:Date.now(),who:S.who,jobId:j.id,name:j.name});
+    if(hand)hand=hand.filter(c=>c.id!==j.id);
+    save();render();toast('Tucked away until tomorrow. No problem.',true);
+  }
+  else if(b.id==='draw'){
+    S.history.push({id:uid(),type:'checkin',at:Date.now(),who:S.who,energy:S.energy,time:S.time});
+    save();hand=draw();render();
+  }
+  else if(b.id==='undo'&&lastUndo){S=JSON.parse(lastUndo);lastUndo=null;hand=null;save();render();toast('Undone.')}
+  else if(d.edit){
+    editing=d.edit==='new'?Object.assign(job('','upkeep',1,2,2),{isNew:true}):JSON.parse(JSON.stringify(S.jobs.find(j=>j.id===d.edit)));
+    render();scrollTo(0,0);
+  }
+  else if(b.id==='cancel'){editing=null;render()}
+  else if(b.id==='del'&&confirm('Delete this job?')){S.jobs=S.jobs.filter(j=>j.id!==editing.id);editing=null;hand=null;lastUndo=null;save();render()}
+  else if(b.id==='export'){
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(new Blob([JSON.stringify(S)],{type:'application/json'}));
+    a.download='homestead-backup-'+dstr(new Date())+'.json';a.click();
+  }
+});
+document.addEventListener('submit',ev=>{
+  ev.preventDefault();readForm();
+  const j=editing;
+  if(j.type==='quest'){if(!j.steps.length){toast('Add at least one step.');return}j.step=Math.min(j.step,j.steps.length)}
+  delete j.isNew;j.updated=Date.now();
+  const i=S.jobs.findIndex(x=>x.id===j.id);if(i<0)S.jobs.push(j);else S.jobs[i]=j;
+  editing=null;hand=null;lastUndo=null;save();render();toast('Saved.');
+});
+document.addEventListener('change',ev=>{
+  const t=ev.target;
+  if(t.id==='type'){readForm();fillType(editing);render()}
+  else if(t.dataset.name){S.people[+t.dataset.name]=t.value.trim()||'Player '+(+t.dataset.name+1);save()}
+  else if(t.id==='dname'){S.dragon=t.value.trim()||'Ember';save()}
+  else if(t.id==='import'&&t.files[0]){
+    t.files[0].text().then(x=>{
+      const n=JSON.parse(x);
+      if(!Array.isArray(n.jobs)||!Array.isArray(n.history)||!Array.isArray(n.people))throw 0;
+      if(confirm('Replace everything on this phone with the backup?')){S=n;hand=null;lastUndo=null;save();render();toast('Backup restored.')}
+    }).catch(()=>toast('That file is not a Homestead backup.'));
+  }
+});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!editing)render()});
+save();render();
+</script>
+</body>
+</html>
