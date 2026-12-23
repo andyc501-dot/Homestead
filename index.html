@@ -257,7 +257,94 @@ function rankCard(){
   <div class="bar"><i style="width:${pct}%"></i></div>
   <div class="muted">${next?(next-pts)+' more magic to your next rank':'The highest rank of your order'}. A new season begins ${to.toLocaleDateString('en-GB',{day:'numeric',month:'long'})}.</div></div>`;
 }
+const TREASURES=[
+  ['🪙','A coin from a forgotten kingdom'],['🐚','A shell that hums sea songs'],['🗝️','A tiny key to an unknown door'],
+  ['🍄','A toadstool that glows at night'],['🪶','A phoenix feather, still warm'],['💎','A very shiny pebble (the dragon insists it is a diamond)'],
+  ['🧭','A compass that points to the biscuits'],['🥄','A wizard\'s second-best spoon'],['🔔','A goblin doorbell'],
+  ['🧦','The missing sock, at last'],['🕯️','A candle that never drips'],['🗺️','Half of a treasure map'],
+  ['🏺','An ancient jar, contents unknown'],['🌰','An acorn from the oldest oak'],['🪞','A mirror that pays compliments'],
+  ['📯','A hobbit\'s supper horn'],['🔮','A marble with a storm inside'],['👑','A crown for a very small king']
+];
+function goodWeek(){
+  const days=new Set(S.history.filter(e=>e.type==='done'&&dayNo(new Date())-dayNo(new Date(e.at))<7).map(e=>dayNo(new Date(e.at))));
+  const overdue=S.jobs.filter(j=>j.active&&j.type==='upkeep'&&essential(j)&&j.lastDone&&ratio(j)>1.5).length;
+  return{days:days.size,overdue,ok:days.size>=5&&overdue<=1};
+}
+function seekTreasure(){
+  if((!S.elders.length&&age()<STAGES[1][0])||!goodWeek().ok)return false;
+  const last=S.treasures[S.treasures.length-1];
+  if(last&&dayNo(new Date())-dayNo(new Date(last.at))<7)return false;
+  const have=new Set(S.treasures.map(t=>t.i));
+  const left=TREASURES.map((t,i)=>i).filter(i=>!have.has(i));
+  if(!left.length)return false;
+  const i=left[Math.floor(Math.random()*left.length)];
+  S.treasures.push({i,at:Date.now()});S.newTreasure=i;return true;
+}
+function treasureShelf(){
+  let h='<h2>💰 Treasure shelf</h2>';
+  if(S.newTreasure!=null){const[icon,name]=TREASURES[S.newTreasure];
+    h+=`<div class="card fixed" style="text-align:center"><div style="font-size:52px">${icon}</div><b>${esc(S.dragon)} brought you something!</b><div>${esc(name)}</div><div class="row"><button class="main" id="shelve">Put it on the shelf</button></div></div>`}
+  if(S.treasures.length)h+=`<div class="card">${S.treasures.map(t=>`<button data-treasure="${t.i}" style="font-size:30px;margin:3px" aria-label="${esc(TREASURES[t.i][1])}">${TREASURES[t.i][0]}</button>`).join('')}<div class="muted">Tap a treasure to hear about it.</div></div>`;
+  const w=goodWeek();
+  h+=`<div class="card muted">${!S.elders.length&&age()<STAGES[1][0]?esc(S.dragon)+' must hatch before going exploring.':w.ok?'You have been looking after '+esc(S.dragon)+' really well. Treasures arrive at most once a week.':'A well-cared-for dragon brings treasures. Jobs done on '+w.days+' of the 5 days needed this week'+(w.overdue>1?', and '+w.overdue+' essential jobs are overdue':'')+'.'}</div>`;
+  return h;
+}
+const PAGE_AT=[0,30,90,150,320,500];
+const PLOTS=[
+ {title:'The Lantern Under the Hill',pages:[
+  'An egg turns up in your log basket, warm as fresh bread. Tucked beneath it is a note: "Keep a kind house. I will know."',
+  '{d} hatches with a sneeze. Around its neck hangs a tiny brass lantern that will not light, however hard it puffs.',
+  'A mole in a waistcoat recognises the lantern. "That is from under the hill," he says, "where it has been dark for a long while."',
+  '{d} leads you to a door in the hillside. Behind it, sleepy voices ask whether anyone has brought a flame.',
+  'The note-writer is an old dragon, the keeper of the hill lights, grown too tired to tend them alone. She sent her egg to learn how a home is kept warm.',
+  '{d} breathes, the brass lantern blazes, and every window under the hill lights up. "I learned it from you," says {d}. "A little, every day, together."']},
+ {title:'The Map in the Shell',pages:[
+  'A blue-speckled egg arrives by stork, who is very apologetic. "No address," he says. "Just: somewhere that could use some luck."',
+  'When {d} hatches, the inside of the shell is covered in fine lines. It is a map with one corner missing.',
+  'A travelling hobbit swears she has seen that corner. Her gran used it to line a pie dish.',
+  'The pie dish is found. The map shows an island that only appears to those who have finished their washing up.',
+  'On the island stands an orchard of silver pears, planted by the first dragons for whoever came home to them.',
+  '{d} brings back a single silver seed. "The others can keep the island," it says. "I already have somewhere to plant this."']},
+ {title:'The Goblin\'s Promise',pages:[
+  'You find an egg wrapped in a patched scarf on the doorstep. A small green figure is running away very fast.',
+  '{d} hatches and immediately hiccups smoke rings. The scarf has a name stitched in it: Grubbin.',
+  'Grubbin turns out to be a goblin who tidies nothing and worries about everything. He promised to keep the egg safe and did not think he could.',
+  'The egg came from the sky-dragons, whose nest was scattered in a great storm. Grubbin caught this one in his hat.',
+  'A shadow crosses the garden. {d}\'s mother has been searching every roof in the land. Grubbin hides in the laundry.',
+  'She thanks you, and then she thanks Grubbin, who cries. {d} will visit the clouds on Sundays, but home is where the scarf is.']},
+ {title:'The Sleeping Clock',pages:[
+  'An egg ticks softly in the back of the cupboard. You are fairly sure it was not there before.',
+  '{d} hatches, and every clock in the house stops at teatime.',
+  'A wizard with porridge in his beard explains: a clock-dragon keeps time moving, but only once it feels unhurried.',
+  'In the village, it has been the same rainy afternoon for a hundred years, and everyone is very tired of it.',
+  '{d} practises. It manages a Tuesday, then half a Friday, then an entire spring by accident.',
+  'The village clock strikes and the rain stops. "The trick," says {d}, "is that you cannot hurry a house, or a dragon."']}
+];
+const EGG_NAMES=['Cinder','Saffron','Nimbus','Bramble','Pepper','Juniper'];
+const age=()=>S.warmth-S.eggStart;
+const plotNo=()=>S.elders.length%PLOTS.length;
+const pageText=(t,name)=>esc(t).replace(/\{d\}/g,()=>esc(name));
+function storyBook(){
+  const plot=PLOTS[plotNo()],n=PAGE_AT.filter(x=>age()>=x).length;
+  let h=`<h2>📖 Story</h2><div class="card"><b>${esc(plot.title)}</b><div class="muted">Page ${n} of ${PAGE_AT.length}</div><p>${pageText(plot.pages[n-1],S.dragon)}</p>`;
+  if(n>1)h+=`<details><summary>Earlier pages</summary>${plot.pages.slice(0,n-1).map(t=>`<p>${pageText(t,S.dragon)}</p>`).join('')}</details>`;
+  if(n<PAGE_AT.length)h+=`<div class="muted">The next page appears after ${PAGE_AT[n]-age()} more warmth.</div>`;
+  else h+='<div class="row"><button class="main" id="newegg">🥚 Welcome a new egg</button></div>';
+  h+='</div>';
+  if(S.elders.length)h+=`<div class="card"><b>Grown dragons of the house</b>${S.elders.map(e=>`<details><summary>🐉 ${esc(e.name)}: ${esc(PLOTS[e.plot].title)}</summary>${PLOTS[e.plot].pages.map(t=>`<p>${pageText(t,e.name)}</p>`).join('')}</details>`).join('')}</div>`;
+  return h;
+}
+function newEgg(){
+  if(age()<PAGE_AT[PAGE_AT.length-1])return;
+  lastUndo=JSON.stringify(S);
+  S.elders.push({name:S.dragon,plot:plotNo(),at:Date.now()});
+  S.eggStart=S.warmth;
+  S.dragon=EGG_NAMES[(S.elders.length-1)%EGG_NAMES.length];
+  save();render();scrollTo(0,0);toast('A new egg has arrived! You can name it under Settings.',true);
+}
 function upgrade(){
+  S.elders=S.elders||[];S.eggStart=S.eggStart||0;
+  S.treasures=S.treasures||[];
   S.days=S.days||[2,0,0,1,0,1,2];S.dayOver=S.dayOver||{};S.spells=S.spells||{};S.magic=S.magic||{};
   if(!S.moreQuests){
     const q=(n,t,e,steps)=>{if(!S.jobs.some(j=>j.name===n))S.jobs.push(job(n,'quest',t,e,1,{steps,step:0,deadline:''}))};
@@ -359,13 +446,14 @@ function complete(id){
   delete j.flag;delete j.forWho;delete j.planDate;delete j.assign;delete j.hideUntil;
   j.lastDone=Date.now();j.updated=Date.now();
   S.history.push({id:uid(),type:'done',at:Date.now(),who:S.who,jobId:j.id,name:text,time:j.time,effort:j.effort[S.who],points:p});
+  seekTreasure();
   save();
   if(hand)hand=hand.filter(c=>c.id!==id);
   const after=stage();
   toast(j.type==='quest'&&j.step>=j.steps.length?'Quest complete! A new spell is in your spellbook on Home.':after!==before?`${S.dragon} has grown! Now: ${after[2]} ${after[1]}`:`+${p} warmth and ${p} ${j.type==='quest'?'stone':'wood'}. Well done!`,true);
   render();
 }
-function stage(){return STAGES.filter(s=>S.warmth>=s[0]).pop()}
+function stage(){return STAGES.filter(s=>age()>=s[0]).pop()}
 function toast(msg,canUndo){
   const t=document.getElementById('toast');t.style.display='flex';t.querySelector('span').textContent=msg;
   document.getElementById('undo').style.display=canUndo?'':'none';
@@ -381,11 +469,11 @@ function jobCard(j,label,cls){
 }
 function home(){
   const st=stage(),next=STAGES[STAGES.indexOf(st)+1];
-  const pct=next?(S.warmth-st[0])/(next[0]-st[0])*100:100;
+  const pct=next?(age()-st[0])/(next[0]-st[0])*100:100;
   const fixed=S.jobs.filter(j=>j.active&&j.type==='fixed'&&fixedDue(j));
   let h=`<div class="card">${creature(st)}<div style="text-align:center"><b>${esc(S.dragon)}${magicOf('title','')?' '+magicOf('title',''):''}</b> · ${st[2]}</div>
   <div class="bar"><i style="width:${pct}%"></i></div>
-  <div class="muted" style="text-align:center">${next?next[0]-S.warmth+' more warmth to grow':'Fully grown and very content'}<br>🪵 ${S.wood} wood · 🪨 ${S.stone} stone · 🔮 ${S.glass} dragon glass</div></div>`;
+  <div class="muted" style="text-align:center">${next?next[0]-age()+' more warmth to grow':'Fully grown and very content'}<br>🪵 ${S.wood} wood · 🪨 ${S.stone} stone · 🔮 ${S.glass} dragon glass</div></div>`;
   if(!saveOK)h+='<div class="card fixed">This browser is not saving your progress. Open the game in Chrome, outside private mode.</div>';
   h+='<h2>Who is playing?</h2>'+chips('who',S.people.map((n,i)=>[i,n]));
   h+=rankCard();
@@ -399,7 +487,7 @@ function home(){
     h+=hand.length?hand.map(c=>jobCard(S.jobs.find(j=>j.id===c.id),c.label)).join('')
       :'<div class="card">Nothing waiting that fits. Put your feet up, or choose more time.</div>';
   }
-  return h+spellbook();
+  return h+storyBook()+treasureShelf()+spellbook();
 }
 function jobsView(){
   if(editing)return editor();
@@ -467,6 +555,9 @@ document.addEventListener('click',ev=>{
   else if(d.set){S[d.set]=+d.v;hand=null;save();render()}
   else if(d.done)complete(d.done);
   else if(d.cast)cast(d.cast);
+  else if(b.id==='newegg')newEgg();
+  else if(b.id==='shelve'){delete S.newTreasure;save();render()}
+  else if(d.treasure!==undefined)toast(TREASURES[+d.treasure][1]);
   else if(b.id==='gotit'){delete S.news;save();render()}
   else if(d.open){openItem=openItem===d.open?null:d.open;render()}
   else if(d.leave||d.remove||d.flag){
