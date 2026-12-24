@@ -5,6 +5,10 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#1f2a24">
 <title>Homestead</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<meta name="apple-mobile-web-app-title" content="Homestead">
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#1f2a24;color:#f3ead8;font:17px/1.4 system-ui,sans-serif;padding-bottom:84px}
@@ -34,6 +38,7 @@ nav button{flex:1}
 <button data-tab="jobs">📜 Jobs</button>
 <button data-tab="settings">⚙️ Settings</button>
 </nav>
+<script src="config.js"></script>
 <script>
 "use strict";
 const KEY='homestead-v1';
@@ -230,7 +235,7 @@ function cast(id){
   }else{
     const j=urgentList()[0];
     if(!j){said='Nothing is urgent. Time may flow.'}
-    else{lastUndo=JSON.stringify(S);j.snooze=dstr(new Date());j.updated=Date.now();hand=null;said=j.name+' is frozen until tomorrow.';save();toast(said,true)}
+    else{markUndo();j.snooze=dstr(new Date());j.updated=Date.now();hand=null;said=j.name+' is frozen until tomorrow.';save();toast(said,true)}
   }
   render();
 }
@@ -336,7 +341,7 @@ function storyBook(){
 }
 function newEgg(){
   if(age()<PAGE_AT[PAGE_AT.length-1])return;
-  lastUndo=JSON.stringify(S);
+  markUndo();
   S.elders.push({name:S.dragon,plot:plotNo(),at:Date.now()});
   S.eggStart=S.warmth;
   S.dragon=EGG_NAMES[(S.elders.length-1)%EGG_NAMES.length];
@@ -384,16 +389,105 @@ function upgrade(){
   }
   if(!S.noNappy){S.jobs=S.jobs.filter(j=>j.name!=='Empty the nursery nappy bin');S.noNappy=true}
   S.orders=S.orders||[0,2];
+  let top=S.jobs.reduce((m,j)=>Math.max(m,j.o??-1),-1);S.jobs.forEach(j=>{if(j.o==null)j.o=++top});
   if(!S.rankStart){const first=S.history.find(e=>e.type==='done');S.rankStart=first?first.at:Date.now()}
 }
+
+let tab='home',hand=null,editing=null,editFrom=null,lastUndo=null,toastTimer;
+
+// ---- Shared saves ----
+// flat() turns the game into small "path: value" pieces, so that phones can send only what changed
+// and Undo can reverse only what this phone did. unflat() turns the pieces back into a game.
+const DEVICE=['who','energy','time'];               // stays on each phone, never shared
+const LISTS=['people','days','orders'],MAPS=['dayOver','spells','magic'],DATED=['treasures','elders'];
+const COUNTERS=['warmth','wood','stone','glass'];   // shared as "+3", so both phones' points add up
+const LINK=KEY+'-linked',BASE=KEY+'-base',OLD=KEY+'-before-sharing';
+function flat(s){
+  const f={},put=(k,v)=>{if(v!==undefined)f[k]=v};
+  for(const[k,v]of Object.entries(s)){
+    if(DEVICE.includes(k)||v==null)continue;
+    if(k==='jobs')v.forEach(j=>Object.entries(j).forEach(([a,b])=>put('jobs/'+j.id+'/'+a,b)));
+    else if(k==='history')v.forEach(e=>put('history/'+new Date(e.at).toISOString().slice(0,7)+'/'+e.id,e));
+    else if(DATED.includes(k))v.forEach(e=>put(k+'/t'+e.at,e));
+    else if(LISTS.includes(k)||MAPS.includes(k))Object.entries(v).forEach(([a,b])=>put(k+'/'+a,b));
+    else put(k,v);
+  }
+  return JSON.parse(JSON.stringify(f));
+}
+function unflat(f){
+  const s={jobs:[],history:[]},jobs={};
+  DATED.concat(LISTS).forEach(k=>s[k]=[]);MAPS.forEach(k=>s[k]={});
+  for(const[key,v]of Object.entries(JSON.parse(JSON.stringify(f)))){
+    const[k,a,b]=key.split('/');
+    if(k==='jobs')(jobs[a]=jobs[a]||{})[b]=v;
+    else if(k==='history')s.history.push(v);
+    else if(DATED.includes(k))s[k].push(v);
+    else if(LISTS.includes(k))s[k][+a]=v;
+    else if(MAPS.includes(k))s[k][a]=v;
+    else s[k]=v;
+  }
+  // A job deleted on one phone while the other was changing it can leave scraps behind: ignore those.
+  s.jobs=Object.values(jobs).filter(j=>j.id&&j.name&&j.type&&j.effort&&j.imp).sort((a,b)=>(a.o??0)-(b.o??0)||(a.id<b.id?-1:1));
+  [s.history,s.treasures,s.elders].forEach(l=>l.sort((a,b)=>a.at-b.at));
+  DEVICE.forEach(k=>s[k]=S[k]);
+  return s;
+}
+// Firebase can hand fields back in a different order, so sort them before comparing.
+const canon=v=>JSON.stringify(v,(k,x)=>x&&typeof x==='object'&&!Array.isArray(x)?Object.fromEntries(Object.entries(x).sort()):x);
+const same=(a,b)=>canon(a)===canon(b);
+const changed=(a,b)=>[...new Set([...Object.keys(a),...Object.keys(b)])].filter(k=>!same(a[k],b[k]));
 
 let S,saveOK=true;
 try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){}
 if(!S||!S.jobs)S=fresh();
+const Homestead=window.Homestead={
+  flat,unflat,same,changed,COUNTERS,LINK,BASE,OLD,
+  base:flat(S),      // the shared game as this phone last knew it
+  push:null,         // set by sync.js while connected
+  status:window.HOMESTEAD_FIREBASE?'starting':'off',problem:'',
+  get state(){return S},
+  replace(f){
+    const old=S;S=unflat(f);upgrade();store();
+    if(hand)hand=hand.filter(c=>{const j=S.jobs.find(x=>x.id===c.id),b=old.jobs.find(x=>x.id===c.id);return j&&b&&open(j)&&j.lastDone===b.lastDone&&j.step===b.step});
+    refresh();
+  },
+  refresh:()=>refresh(),toast:m=>toast(m)
+};
 upgrade();
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){saveOK=false}}
+function store(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){saveOK=false}}
+function save(){
+  upgrade();
+  if(lastUndo&&!lastUndo.after)lastUndo.after=flat(S);
+  if(Homestead.push)Homestead.push();
+  else try{ // not connected yet: remember where we started, so sync.js can send the difference later
+    if(localStorage.getItem(LINK)&&!localStorage.getItem(BASE))localStorage.setItem(BASE,JSON.stringify(Homestead.base));
+  }catch(e){}
+  store();
+}
+const markUndo=()=>{lastUndo={before:flat(S)}};
+function undo(){
+  const{before,after}=lastUndo,now=flat(S);lastUndo=null;
+  for(const k of changed(before,after||before)){
+    if(COUNTERS.includes(k))now[k]=(now[k]||0)+(before[k]||0)-(after[k]||0);
+    else if(!same(now[k],after[k]))continue; // the other player has changed this since: leave it
+    else if(before[k]===undefined)delete now[k];
+    else now[k]=before[k];
+  }
+  S=unflat(now);
+}
+// Redraw after news from the other phone, without disturbing someone who is typing or choosing.
+let stale=false;
+function refresh(){
+  const a=document.activeElement;
+  if(editing||(a&&/^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)&&a.type!=='file')){stale=true;return}
+  stale=false;
+  const opened=[...document.querySelectorAll('details[open]>summary')].map(x=>x.textContent);
+  render();
+  document.querySelectorAll('details>summary').forEach(x=>{if(opened.includes(x.textContent))x.parentNode.open=true});
+}
+document.addEventListener('focusout',()=>setTimeout(()=>{if(stale)refresh()},50));
 
-let tab='home',hand=null,editing=null,lastUndo=null,toastTimer;
+
 
 function occurrence(j){
   const today=dayNo(new Date()),start=dayNo(parseD(j.date)),p=7*j.weeks;
@@ -435,7 +529,7 @@ function draw(){
 function points(j){return j.time*j.effort[S.who]}
 function complete(id){
   const j=S.jobs.find(x=>x.id===id);if(!j)return;
-  lastUndo=JSON.stringify(S);
+  markUndo();
   const p=points(j),before=stage();
   let text=j.name;
   S.warmth+=p;
@@ -475,6 +569,7 @@ function home(){
   <div class="bar"><i style="width:${pct}%"></i></div>
   <div class="muted" style="text-align:center">${next?next[0]-age()+' more warmth to grow':'Fully grown and very content'}<br>🪵 ${S.wood} wood · 🪨 ${S.stone} stone · 🔮 ${S.glass} dragon glass</div></div>`;
   if(!saveOK)h+='<div class="card fixed">This browser is not saving your progress. Open the game in Chrome, outside private mode.</div>';
+  if(['signedout','empty','problem'].includes(Homestead.status))h+='<div class="card fixed">This phone is not sharing its progress yet.<div class="row"><button class="main" data-tab="settings">Set up sharing</button></div></div>';
   h+='<h2>Who is playing?</h2>'+chips('who',S.people.map((n,i)=>[i,n]));
   h+=rankCard();
   const urgent=urgentList();
@@ -530,6 +625,23 @@ function fillType(j){
   if(j.type==='fixed'&&!j.date){j.date=dstr(new Date());j.weeks=1}
   if(j.type==='quest'){j.steps=j.steps||[];j.step=j.step||0;j.deadline=j.deadline||''}
 }
+function shareCard(){
+  const st=Homestead.status,done=S.history.filter(e=>e.type==='done').length;
+  if(st==='off')return'';
+  let h='<h2>Shared homestead</h2><div class="card">';
+  if(st==='on')h+=`<div>${Homestead.waiting?'⏳ Changes are waiting to be sent. They will go when you are online.':Homestead.offline?'📴 Offline. Showing the last known homestead.':'✅ Up to date on every phone'}</div>`;
+  else if(st==='signedout')h+=`<div class="muted">Sign in with the household login so every phone sees the same homestead.</div>
+    <form id="signin"><label>Email<input name="email" type="email" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><button class="main">Sign in</button></form>`;
+  else if(st==='empty')h+=`<div>There is no shared homestead yet. Start it from the phone with the progress you want to keep.</div>
+    <div class="muted">This phone: ${esc(S.dragon)}, ${S.warmth} warmth, ${done} jobs done.</div><div class="row"><button class="main" id="share">Share this phone's homestead</button></div>`;
+  else if(st==='problem')h+='<div class="row"><button class="main" id="retry">Try again</button></div>';
+  else h+='<div class="muted">Connecting…</div>';
+  if(Homestead.problem)h+=`<div style="margin-top:8px">⚠️ ${esc(Homestead.problem)}</div>`;
+  let old=null;try{old=localStorage.getItem(OLD)}catch(e){}
+  if(old)h+='<div class="row"><button id="oldsave">Save this phone\'s old progress as a file</button></div>';
+  if(['on','empty','problem'].includes(st)&&Homestead.signOut)h+='<div class="row"><button id="signout">Sign out on this phone</button></div>';
+  return h+'</div>';
+}
 function settings(){
   const recent=S.history.filter(e=>e.type==='done').slice(-15).reverse();
   return `<h1>Settings</h1><div class="card">
@@ -537,7 +649,8 @@ function settings(){
   <label>Player 2 name<input data-name="1" value="${esc(S.people[1])}"></label>
   <label>Dragon's name<input id="dname" value="${esc(S.dragon)}"></label></div>
   <h2>Wizard orders</h2><div class="card">${[0,1].map(i=>`<label>${esc(S.people[i])}<select data-order="${i}">${ORDERS.map((o,n)=>n===S.orders[1-i]?'':`<option value="${n}" ${S.orders[i]===n?'selected':''}>${o.icon} ${o.name}</option>`).join('')}</select></label>`).join('')}</div>
-  <h2>Backup</h2><div class="card"><div class="muted">Your progress lives only on this phone. Save a backup now and then.</div>
+  ${shareCard()}
+  <h2>Backup</h2><div class="card"><div class="muted">${Homestead.status==='on'?'Your progress is shared online. A backup now and then is still a good idea.':'Your progress lives only on this phone. Save a backup now and then.'}</div>
   <div class="row"><button id="export">Save backup</button><label class="btn" style="text-align:center">Restore<input type="file" id="import" accept=".json,application/json" hidden></label></div></div>
   <h2>Usual week</h2><div class="card">${[1,2,3,4,5,6,0].map(n=>`<label>${DAYS[n]}<select data-usual="${n}">${options(LEVELS,S.days[n],0)}</select></label>`).join('')}</div>
   <h2>Recently done</h2><div class="card">${recent.map(e=>`<div>${esc(e.name)}<div class="muted">${esc(S.people[e.who])} · ${new Date(e.at).toLocaleString('en-GB',{dateStyle:'medium',timeStyle:'short'})}</div></div>`).join('')||'<span class="muted">Nothing yet.</span>'}</div>`;
@@ -548,6 +661,11 @@ function render(){
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));
 }
 
+function download(text,name){
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([text],{type:'application/json'}));
+  a.download=name+dstr(new Date())+'.json';a.click();
+}
 document.addEventListener('click',ev=>{
   const b=ev.target.closest('button');if(!b)return;
   const d=b.dataset;
@@ -561,7 +679,7 @@ document.addEventListener('click',ev=>{
   else if(b.id==='gotit'){delete S.news;save();render()}
   else if(d.open){openItem=openItem===d.open?null:d.open;render()}
   else if(d.leave||d.remove||d.flag){
-    const j=S.jobs.find(x=>x.id===(d.leave||d.remove||d.flag));lastUndo=JSON.stringify(S);
+    const j=S.jobs.find(x=>x.id===(d.leave||d.remove||d.flag));markUndo();
     let msg;
     if(d.leave){j.forWho=1-S.who;j.assign=j.forWho;msg='Left for '+S.people[j.forWho]+'.'}
     else if(d.remove){j.hideUntil=dstr(addDays(7));delete j.planDate;msg='Removed from the plan for a week.'}
@@ -569,7 +687,7 @@ document.addEventListener('click',ev=>{
     j.updated=Date.now();hand=null;save();render();toast(msg,true);
   }
   else if(d.skip){
-    const j=S.jobs.find(x=>x.id===d.skip);lastUndo=JSON.stringify(S);
+    const j=S.jobs.find(x=>x.id===d.skip);markUndo();
     j.snooze=dstr(new Date());j.updated=Date.now();
     S.history.push({id:uid(),type:'skip',at:Date.now(),who:S.who,jobId:j.id,name:j.name});
     if(hand)hand=hand.filter(c=>c.id!==j.id);
@@ -579,25 +697,29 @@ document.addEventListener('click',ev=>{
     S.history.push({id:uid(),type:'checkin',at:Date.now(),who:S.who,energy:S.energy,time:S.time});
     save();hand=draw();render();
   }
-  else if(b.id==='undo'&&lastUndo){S=JSON.parse(lastUndo);lastUndo=null;hand=null;save();render();toast('Undone.')}
+  else if(b.id==='undo'&&lastUndo){undo();hand=null;save();render();toast('Undone.')}
   else if(d.edit){
     editing=d.edit==='new'?Object.assign(job('','upkeep',1,2,2),{isNew:true}):JSON.parse(JSON.stringify(S.jobs.find(j=>j.id===d.edit)));
-    render();scrollTo(0,0);
+    editFrom=JSON.parse(JSON.stringify(editing));render();scrollTo(0,0);
   }
   else if(b.id==='cancel'){editing=null;render()}
   else if(b.id==='del'&&confirm('Delete this job?')){S.jobs=S.jobs.filter(j=>j.id!==editing.id);editing=null;hand=null;lastUndo=null;save();render()}
-  else if(b.id==='export'){
-    const a=document.createElement('a');
-    a.href=URL.createObjectURL(new Blob([JSON.stringify(S)],{type:'application/json'}));
-    a.download='homestead-backup-'+dstr(new Date())+'.json';a.click();
-  }
+  else if(b.id==='export')download(JSON.stringify(S),'homestead-backup-');
+  else if(b.id==='oldsave')download(localStorage.getItem(OLD),'homestead-before-sharing-');
+  else if(b.id==='share')Homestead.share();
+  else if(b.id==='retry')Homestead.retry();
+  else if(b.id==='signout'&&confirm('Sign out? Changes on this phone will not be shared until you sign in again.'))Homestead.signOut();
 });
 document.addEventListener('submit',ev=>{
-  ev.preventDefault();readForm();
+  ev.preventDefault();
+  if(ev.target.id==='signin'){const f=new FormData(ev.target);document.activeElement.blur();Homestead.signIn?.(f.get('email').trim(),f.get('password'));return}
+  readForm();
   const j=editing;
   if(j.type==='quest'){if(!j.steps.length){toast('Add at least one step.');return}j.step=Math.min(j.step,j.steps.length)}
   delete j.isNew;j.updated=Date.now();
-  const i=S.jobs.findIndex(x=>x.id===j.id);if(i<0)S.jobs.push(j);else S.jobs[i]=j;
+  const now=S.jobs.find(x=>x.id===j.id);
+  // Change only what was edited, in case the other player did this job meanwhile.
+  if(now)changed(editFrom,j).forEach(k=>{if(j[k]===undefined)delete now[k];else now[k]=j[k]});else S.jobs.push(j);
   editing=null;hand=null;lastUndo=null;save();render();toast('Saved.');
 });
 document.addEventListener('change',ev=>{
@@ -620,12 +742,14 @@ document.addEventListener('change',ev=>{
     t.files[0].text().then(x=>{
       const n=JSON.parse(x);
       if(!Array.isArray(n.jobs)||!Array.isArray(n.history)||!Array.isArray(n.people))throw 0;
-      if(confirm('Replace everything on this phone with the backup?')){S=n;upgrade();hand=null;lastUndo=null;save();render();toast('Backup restored.')}
+      if(confirm(Homestead.status==='on'?'Replace the shared homestead, on every phone, with the backup?':'Replace everything on this phone with the backup?')){DEVICE.forEach(k=>n[k]=S[k]);S=n;upgrade();hand=null;lastUndo=null;save();render();toast('Backup restored.')}
     }).catch(()=>toast('That file is not a Homestead backup.'));
   }
 });
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!editing)render()});
 save();render();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script>
+<script type="module" src="sync.js"></script>
 </body>
 </html>
