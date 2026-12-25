@@ -6,9 +6,10 @@ Button names in Firebase change from time to time, so they may differ slightly.
 1. **Create a project.** Any name. Google Analytics is not needed. Stay on the free Spark plan.
 2. **Create the login.** Open Authentication, choose Get started, then the Sign-in method tab.
    Turn on Email/Password and save. On the Users tab, add one user: this is the household
-   login that both phones use. Use a real email address and a new, strong password.
+   login that both phones use. The email can be made up, such as `homestead@example.com`, but then
+   a forgotten password cannot be reset by email, so keep it somewhere safe. Use a new, strong password.
    Copy the **User UID** shown next to it.
-3. **Create the database.** Open Firestore and create a database: Standard edition, a location near you
+3. **Create the database.** Open Firestore and create a database: Standard edition, location `europe-west2` (London)
    (it cannot be changed later), production mode.
 4. **Set the rules.** On the Firestore Rules tab, replace everything with `firestore.rules`
    from this repository, swap `PASTE-USER-UID-HERE` for the User UID, and publish.
